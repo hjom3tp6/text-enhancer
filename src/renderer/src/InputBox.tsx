@@ -28,7 +28,7 @@ const MODES: { id: Mode; label: string; key: string; placeholder: string }[] = [
 
 export default function InputBox(): JSX.Element {
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<Mode>('translate');
+  const [mode, setMode] = useState<Mode>('correct');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { textareaRef.current?.focus(); }, []);

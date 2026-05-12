@@ -5,7 +5,9 @@ import log from './logger';
 let tray: Tray | null = null;
 
 export function createTray(onSettings: () => void): Tray {
-  const iconPath = join(__dirname, '../../resources/icon.png');
+  const iconPath = app.isPackaged
+    ? join(process.resourcesPath, 'icon.png')
+    : join(__dirname, '../../resources/icon.png');
   const icon = nativeImage.createFromPath(iconPath);
   // Use Template image on macOS for auto dark/light mode adaptation
   icon.setTemplateImage(true);
