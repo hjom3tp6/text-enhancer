@@ -3,13 +3,13 @@ import { join } from 'path';
 import log from './logger';
 import { createTray } from './tray';
 import { registerHotkey, unregisterAll } from './hotkey';
-import { captureSelectedText, pasteText, backupClipboard, restoreClipboard } from './clipboard';
+import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
+import { getFrontmostApp } from './keyboard';
 import { enhanceText } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
 import store from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
 import {
-  NoSelectionError,
   NetworkError,
   AuthError,
   QuotaError,
@@ -20,6 +20,8 @@ import {
 
 let settingsWindow: BrowserWindow | null = null;
 let toastWindow: BrowserWindow | null = null;
+let inputWindow: BrowserWindow | null = null;
+let pendingTargetApp = '';
 
 function createSettingsWindow(): void {
   if (settingsWindow) {
@@ -107,6 +109,48 @@ function dismissToast(delayMs: number): void {
   }, delayMs);
 }
 
+// ── Input window ──────────────────────────────────────────────────────────
+
+function createInputWindow(): void {
+  if (inputWindow && !inputWindow.isDestroyed()) {
+    inputWindow.focus();
+    return;
+  }
+
+  const { screen } = require('electron');
+  const display = screen.getPrimaryDisplay();
+  const { width, height } = display.workAreaSize;
+  const winW = 560;
+  const winH = 160;
+
+  inputWindow = new BrowserWindow({
+    width: winW,
+    height: winH,
+    x: Math.round((width - winW) / 2),
+    y: Math.round(height * 0.35),
+    frame: false,
+    transparent: false,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+
+  inputWindow.on('closed', () => { inputWindow = null; });
+
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    inputWindow.loadURL(process.env['ELECTRON_RENDERER_URL'] + '?window=input');
+  } else {
+    inputWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+      query: { window: 'input' },
+    });
+  }
+}
+
 // ── Core enhancement flow ─────────────────────────────────────────────────
 
 async function runEnhancement(): Promise<void> {
@@ -127,29 +171,45 @@ async function runEnhancement(): Promise<void> {
     return;
   }
 
+  // Capture frontmost app BEFORE the input window steals focus.
+  pendingTargetApp = await getFrontmostApp();
+  log.info(`[flow] target app: ${pendingTargetApp}`);
+
+  createInputWindow();
+}
+
+// ── IPC handlers ──────────────────────────────────────────────────────────
+
+ipcMain.handle('input:cancel', () => {
+  inputWindow?.close();
+});
+
+ipcMain.handle('input:submit', async (_event, text: string) => {
+  inputWindow?.close();
+  // Give the input window time to fully close and release focus before we
+  // try to re-activate the target app. Without this delay the ⌘V fires
+  // while the window is still visible and gets absorbed by Electron.
+  await new Promise(r => setTimeout(r, 200));
+
+  const targetApp = pendingTargetApp;
+  const apiKey = loadApiKey();
   const model = store.get('model');
   const originalClipboard = backupClipboard();
 
+  showToast('processing', 'Enhancing...');
+
   try {
-    const { text: selectedText, sourceApp } = await captureSelectedText();
-    log.info(`[flow] captured ${selectedText.length} chars from ${sourceApp}`);
-
-    showToast('processing', 'Enhancing...');
-
-    const result = await enhanceText(selectedText, apiKey, model);
+    const result = await enhanceText(text, apiKey, model);
     log.info('[flow] enhancement complete');
 
-    await pasteText(result, originalClipboard, sourceApp);
+    await pasteText(result, originalClipboard, targetApp);
     showToast('success', 'Done ✓');
     dismissToast(1500);
-
   } catch (err) {
     restoreClipboard(originalClipboard);
     log.error('[flow] error:', err);
 
-    if (err instanceof NoSelectionError) {
-      showToast('error', 'No text selected');
-    } else if (err instanceof AuthError) {
+    if (err instanceof AuthError) {
       showToast('error', 'Invalid API key — check Settings');
     } else if (err instanceof QuotaError) {
       showToast('error', 'API quota exceeded');
@@ -162,9 +222,7 @@ async function runEnhancement(): Promise<void> {
     }
     dismissToast(4000);
   }
-}
-
-// ── IPC handlers ──────────────────────────────────────────────────────────
+});
 
 ipcMain.handle('settings:get', () => ({
   hotkey: store.get('hotkey'),
