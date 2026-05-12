@@ -5,7 +5,7 @@ import { createTray } from './tray';
 import { registerHotkey, unregisterAll } from './hotkey';
 import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
-import { enhanceText } from './api';
+import { enhanceText, type Mode } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
 import store from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
@@ -121,7 +121,7 @@ function createInputWindow(): void {
   const display = screen.getPrimaryDisplay();
   const { width, height } = display.workAreaSize;
   const winW = 560;
-  const winH = 160;
+  const winH = 190;
 
   inputWindow = new BrowserWindow({
     width: winW,
@@ -184,7 +184,7 @@ ipcMain.handle('input:cancel', () => {
   inputWindow?.close();
 });
 
-ipcMain.handle('input:submit', async (_event, text: string) => {
+ipcMain.handle('input:submit', async (_event, text: string, mode: string) => {
   inputWindow?.close();
   // Give the input window time to fully close and release focus before we
   // try to re-activate the target app. Without this delay the ⌘V fires
@@ -199,7 +199,7 @@ ipcMain.handle('input:submit', async (_event, text: string) => {
   showToast('processing', 'Enhancing...');
 
   try {
-    const result = await enhanceText(text, apiKey, model);
+    const result = await enhanceText(text, apiKey, model, mode as Mode);
     log.info('[flow] enhancement complete');
 
     await pasteText(result, originalClipboard, targetApp);
