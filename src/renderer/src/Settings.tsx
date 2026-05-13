@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 
 const MODELS = [
-  { id: 'google/gemini-2.5-flash-lite-preview', label: 'Gemini 2.5 Flash Lite (default)' },
-  { id: 'google/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'openai/gpt-4o-mini',                   label: 'GPT-4o Mini' },
-  { id: '__custom__',                            label: 'Custom model ID…' },
+  { id: 'google/gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite (default)' },
+  { id: 'google/gemini-2.5-flash',      label: 'Gemini 2.5 Flash' },
+  { id: 'openai/gpt-4o-mini',           label: 'GPT-4o Mini' },
+  { id: '__custom__',                   label: 'Custom model ID…' },
 ];
 
 interface SettingsData { hotkey: string; model: string; hasApiKey: boolean }
@@ -12,7 +12,7 @@ interface SettingsData { hotkey: string; model: string; hasApiKey: boolean }
 export default function Settings(): JSX.Element {
   const [data, setData] = useState<SettingsData | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('google/gemini-2.5-flash-lite-preview');
+  const [model, setModel] = useState('google/gemini-2.5-flash-lite');
   const [customModel, setCustomModel] = useState('');
   const [hotkey, setHotkey] = useState('Option+Space');
   const [saved, setSaved] = useState(false);
@@ -122,6 +122,9 @@ export default function Settings(): JSX.Element {
         </TermButton>
         <TermButton onClick={() => window.api.openAccessibilitySettings()}>
           {'> ACCESSIBILITY'}
+        </TermButton>
+        <TermButton onClick={() => window.api.openConfigDir()}>
+          {'> OPEN CONFIG DIR'}
         </TermButton>
       </div>
     </div>
@@ -241,6 +244,7 @@ declare global {
       getSettings: () => Promise<{ hotkey: string; model: string; hasApiKey: boolean }>;
       saveSettings: (data: { apiKey?: string; model: string; hotkey: string }) => Promise<void>;
       openAccessibilitySettings: () => Promise<void>;
+      openConfigDir: () => Promise<void>;
       onToast: (cb: (payload: { status: string; message: string }) => void) => () => void;
     };
   }

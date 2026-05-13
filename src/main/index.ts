@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron';
 import { join } from 'path';
 import log from './logger';
 import { createTray } from './tray';
@@ -9,6 +9,7 @@ import { enhanceText, type Mode } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
 import store from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
+import { ensureConfigDir, CONFIG_DIR } from './config';
 import {
   NetworkError,
   AuthError,
@@ -255,12 +256,17 @@ ipcMain.handle('permissions:openSettings', () => {
   openAccessibilitySettings();
 });
 
+ipcMain.handle('config:openDir', () => {
+  shell.openPath(CONFIG_DIR);
+});
+
 // ── App bootstrap ─────────────────────────────────────────────────────────
 
 app.setActivationPolicy('accessory'); // Menu Bar only, no Dock icon
 
 app.whenReady().then(() => {
   log.info('[app] starting');
+  ensureConfigDir();
 
   createTray(createSettingsWindow);
 
