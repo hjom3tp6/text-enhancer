@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 const MODELS = [
   { id: 'google/gemini-2.5-flash-lite-preview', label: 'Gemini 2.5 Flash Lite (default)' },
+  { id: 'google/gemini-3.1-flash-lite-preview', label: 'Gemini 3.1 Flash Lite' },
   { id: 'openai/gpt-4o-mini',                   label: 'GPT-4o Mini' },
   { id: '__custom__',                            label: 'Custom model ID…' },
 ];
