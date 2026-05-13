@@ -111,12 +111,8 @@ function dismissToast(delayMs: number): void {
 
 // ── Input window ──────────────────────────────────────────────────────────
 
-function createInputWindow(): void {
-  if (inputWindow && !inputWindow.isDestroyed()) {
-    inputWindow.focus();
-    return;
-  }
-
+// Pre-warm at startup so the window is ready to show instantly on hotkey.
+function preWarmInputWindow(): void {
   const { screen } = require('electron');
   const display = screen.getPrimaryDisplay();
   const { width, height } = display.workAreaSize;
@@ -133,6 +129,7 @@ function createInputWindow(): void {
     alwaysOnTop: true,
     resizable: false,
     skipTaskbar: true,
+    show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -149,6 +146,14 @@ function createInputWindow(): void {
       query: { window: 'input' },
     });
   }
+}
+
+function showInputWindow(): void {
+  if (!inputWindow || inputWindow.isDestroyed()) {
+    preWarmInputWindow();
+  }
+  inputWindow!.webContents.send('input:reset');
+  inputWindow!.show();
 }
 
 // ── Core enhancement flow ─────────────────────────────────────────────────
@@ -175,17 +180,17 @@ async function runEnhancement(): Promise<void> {
   pendingTargetApp = await getFrontmostApp();
   log.info(`[flow] target app: ${pendingTargetApp}`);
 
-  createInputWindow();
+  showInputWindow();
 }
 
 // ── IPC handlers ──────────────────────────────────────────────────────────
 
 ipcMain.handle('input:cancel', () => {
-  inputWindow?.close();
+  inputWindow?.hide();
 });
 
 ipcMain.handle('input:submit', async (_event, text: string, mode: string) => {
-  inputWindow?.close();
+  inputWindow?.hide();
   // Give the input window time to fully close and release focus before we
   // try to re-activate the target app. Without this delay the ⌘V fires
   // while the window is still visible and gets absorbed by Electron.
@@ -259,6 +264,8 @@ app.whenReady().then(() => {
 
   const hotkey = store.get('hotkey');
   registerHotkey(hotkey, runEnhancement);
+
+  preWarmInputWindow();
 
   if (!isAccessibilityGranted()) {
     log.warn('[app] Accessibility not granted — showing onboarding');

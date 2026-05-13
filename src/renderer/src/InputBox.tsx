@@ -7,6 +7,7 @@ declare global {
     api: {
       submitInput: (text: string, mode: string) => void;
       cancelInput: () => void;
+      onInputReset: (cb: () => void) => () => void;
     };
   }
 }
@@ -32,6 +33,14 @@ export default function InputBox(): JSX.Element {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => { textareaRef.current?.focus(); }, []);
+
+  useEffect(() => {
+    return window.api.onInputReset(() => {
+      setText('');
+      setMode('correct');
+      setTimeout(() => textareaRef.current?.focus(), 0);
+    });
+  }, []);
 
   function cycleMode() {
     setMode(prev => prev === 'translate' ? 'correct' : 'translate');

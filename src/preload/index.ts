@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('toast', (_event, payload) => cb(payload));
     return () => ipcRenderer.removeAllListeners('toast');
   },
+  onInputReset: (cb: () => void) => {
+    ipcRenderer.on('input:reset', () => cb());
+    return () => ipcRenderer.removeAllListeners('input:reset');
+  },
   submitInput: (text: string, mode: string) => ipcRenderer.invoke('input:submit', text, mode),
   cancelInput: () => ipcRenderer.invoke('input:cancel'),
 });
