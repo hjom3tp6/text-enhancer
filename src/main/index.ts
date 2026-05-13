@@ -7,7 +7,7 @@ import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
 import { enhanceText } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
-import store, { type ModeConfig } from './store';
+import store, { DEFAULT_MODES, storeCorruption, type ModeConfig } from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
 import { ensureConfigDir, CONFIG_DIR, loadPrompt } from './config';
 import {
@@ -259,6 +259,7 @@ ipcMain.handle('settings:save', (_event, { apiKey, model, hotkey }: {
 ipcMain.handle('modes:get', () => ({
   modes: store.get('modes'),
   defaultMode: store.get('defaultMode'),
+  defaultModes: DEFAULT_MODES,
 }));
 
 ipcMain.handle('modes:save', (_event, { modes, defaultMode }: {
@@ -285,6 +286,15 @@ app.setActivationPolicy('accessory'); // Menu Bar only, no Dock icon
 app.whenReady().then(() => {
   log.info('[app] starting');
   ensureConfigDir();
+
+  if (storeCorruption.wasCorrupted) {
+    const backupName = storeCorruption.backupPath
+      ? require('path').basename(storeCorruption.backupPath)
+      : 'config.json.bak';
+    log.warn(`[app] config was corrupted — restored defaults, backup: ${backupName}`);
+    showToast('error', `Config corrupted — defaults restored. Backup: ${backupName}`);
+    dismissToast(8000);
+  }
 
   createTray(createSettingsWindow);
 

@@ -1,4 +1,5 @@
 import Store from 'electron-store';
+import { existsSync, renameSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 
@@ -11,7 +12,7 @@ export interface ModeConfig {
   isBuiltIn: boolean;
 }
 
-const DEFAULT_MODES: ModeConfig[] = [
+export const DEFAULT_MODES: ModeConfig[] = [
   {
     id: 'translate',
     label: 'TRANSLATE',
@@ -48,7 +49,7 @@ interface StoreSchema {
   defaultMode: string;
 }
 
-const store = new Store<StoreSchema>({
+const STORE_OPTIONS = {
   cwd: join(homedir(), '.config', 'text-enhancer'),
   defaults: {
     hotkey: 'Option+Space',
@@ -56,6 +57,25 @@ const store = new Store<StoreSchema>({
     modes: DEFAULT_MODES,
     defaultMode: 'correct',
   },
-});
+} as const;
+
+export const storeCorruption: { wasCorrupted: boolean; backupPath: string | null } = {
+  wasCorrupted: false,
+  backupPath: null,
+};
+
+let store: Store<StoreSchema>;
+try {
+  store = new Store<StoreSchema>(STORE_OPTIONS);
+} catch {
+  const configFile = join(homedir(), '.config', 'text-enhancer', 'config.json');
+  if (existsSync(configFile)) {
+    const backupPath = `${configFile}.bak.${Date.now()}`;
+    renameSync(configFile, backupPath);
+    storeCorruption.wasCorrupted = true;
+    storeCorruption.backupPath = backupPath;
+  }
+  store = new Store<StoreSchema>(STORE_OPTIONS);
+}
 
 export default store;

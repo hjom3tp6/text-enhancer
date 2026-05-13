@@ -1,6 +1,6 @@
 # Text Enhancer
 
-A macOS Menu Bar app that translates and corrects text via AI. Press a global hotkey, type your text, and the result is pasted directly into whatever app you're using.
+A macOS Menu Bar app that enhances text via AI. Press a global hotkey, type your text, pick a mode, and the result is pasted directly into whatever app you're using.
 
 ```
 >_ TEXT_ENHANCER :: v2.0
@@ -10,10 +10,12 @@ A macOS Menu Bar app that translates and corrects text via AI. Press a global ho
 
 - **Translate** — EN → 繁中, 中文 → EN, mixed → EN
 - **Correct** — fix typos and grammar while keeping the same language (繁中 stays 繁中, EN stays EN)
+- **Custom modes** — create, reorder, enable/disable, and edit prompts for any number of modes
 - **Global hotkey** — trigger from any app, no switching required
 - **Auto-paste** — result is pasted back to the source app automatically
 - **Menu Bar only** — no Dock icon, stays out of the way
 - **Secure API key storage** — encrypted via macOS Keychain (`safeStorage`)
+- **Config corruption recovery** — if `config.json` is malformed, a backup is saved automatically and defaults are restored
 
 ## Requirements
 
@@ -39,7 +41,7 @@ On first launch, macOS may block the unsigned app — right-click → Open to by
 
 ```bash
 npm install
-OPENROUTER_API_KEY="sk-or-v1-..." npm run dev
+OPENROUTER_API_KEY="sk-or-v1-..." ./node_modules/.bin/electron-vite dev
 ```
 
 The env var bypasses the keychain so you don't need to configure the API key via Settings during development.
@@ -54,40 +56,45 @@ The env var bypasses the keychain so you don't need to configure the API key via
 ## Usage
 
 1. Press **Option+Space** (default hotkey) from any app
-2. A floating input box appears:
-
-```
-┌─────────────────────────────────────────────────────┐
-│ ▶ CORRECT   TRANSLATE              [TAB] switch · [ESC] quit │
-│                                                     │
-│  >_ Type your text here...                          │
-│                                                     │
-│                          [CANCEL]  > CORRECT ↵      │
-└─────────────────────────────────────────────────────┘
-```
-
-3. Type your text
-4. Press **Tab** to switch between CORRECT and TRANSLATE modes
-5. Press **Enter** to submit (Shift+Enter for newline)
-6. A toast notification shows progress — the result is pasted automatically
+2. A floating input box appears — Tab cycles through enabled modes, Esc cancels
+3. Type your text and press **Enter** to submit (Shift+Enter for a newline)
+4. A toast notification shows progress — the result is pasted automatically into the original app
 
 ## Configuration
 
-Accessible via Menu Bar icon → Settings:
+Accessible via Menu Bar icon → **Settings**.
+
+### General
 
 | Field | Description |
 |-------|-------------|
 | API Key | OpenRouter API key (`sk-or-v1-...`) |
-| Model | AI model to use (default: GPT-4o Mini) |
+| Model | AI model (default: `google/gemini-2.5-flash-lite`) |
 | Hotkey | Global trigger shortcut (default: `Option+Space`) |
 
 ### Supported models (via OpenRouter)
 
-- `openai/gpt-4o-mini` ← recommended (fast, cheap)
-- `anthropic/claude-3-5-haiku`
-- `google/gemini-flash-1.5`
-- `openai/gpt-4o`
+- `google/gemini-2.5-flash-lite` ← default (fast, cheap)
+- `google/gemini-2.5-flash`
+- `openai/gpt-4o-mini`
 - Any custom OpenRouter model ID
+
+### Modes
+
+Modes define the system prompt used for each enhancement. The built-in modes are **CORRECT** and **TRANSLATE**. You can:
+
+- **Create** custom modes with your own system prompt (+ ADD MODE)
+- **Edit** the label, placeholder hint, and system prompt of any mode
+- **Reset** a built-in mode's prompt to its original default (RESET button, shown when editing)
+- **Reorder** modes with ▲ / ▼ (determines Tab cycle order in the input box)
+- **Enable / disable** modes (disabled modes are skipped by Tab)
+- **Set a default** mode (pre-selected when the input box opens)
+
+### Config files
+
+All settings are stored in `~/.config/text-enhancer/config.json`. You can open this directory from Settings → **> OPEN CONFIG DIR**.
+
+If `config.json` is corrupted (invalid JSON), the app automatically renames it to `config.json.bak.<timestamp>`, restores defaults, and shows a toast with the backup filename.
 
 ## Architecture
 
@@ -95,21 +102,24 @@ Accessible via Menu Bar icon → Settings:
 src/
 ├── main/
 │   ├── index.ts       # App bootstrap, window management, IPC handlers
-│   ├── api.ts         # OpenRouter API calls + prompts per mode
+│   ├── api.ts         # OpenRouter API calls
+│   ├── store.ts       # electron-store (modes, hotkey, model) + corruption recovery
+│   ├── config.ts      # Config dir setup, prompts/ folder (legacy)
 │   ├── keyboard.ts    # osascript ⌘C / ⌘V simulation
 │   ├── clipboard.ts   # Sentinel-based clipboard capture
 │   ├── secrets.ts     # safeStorage encrypt/decrypt
-│   ├── store.ts       # electron-store (hotkey, model)
 │   ├── hotkey.ts      # globalShortcut registration
 │   ├── tray.ts        # Menu Bar tray icon
-│   └── permissions.ts # Accessibility permission check
+│   ├── permissions.ts # Accessibility permission check
+│   ├── errors.ts      # Typed API error classes
+│   └── logger.ts      # electron-log wrapper
 ├── preload/
 │   └── index.ts       # contextBridge API surface
 └── renderer/src/
-    ├── InputBox.tsx   # Floating input window (translate/correct)
+    ├── InputBox.tsx   # Floating input window
     ├── Toast.tsx      # Status notification overlay
     ├── Settings.tsx   # Configuration panel
-    └── index.css      # Terminal Noir theme + CRT scanline
+    └── App.tsx        # Window routing (?window=input|settings|toast)
 ```
 
 **Key flows:**

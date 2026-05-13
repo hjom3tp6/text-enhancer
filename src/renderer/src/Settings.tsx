@@ -31,7 +31,7 @@ declare global {
       saveSettings: (data: { apiKey?: string; model: string; hotkey: string }) => Promise<void>;
       openAccessibilitySettings: () => Promise<void>;
       openConfigDir: () => Promise<void>;
-      getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string }>;
+      getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string; defaultModes: ModeConfig[] }>;
       saveModes: (data: { modes: ModeConfig[]; defaultMode: string }) => Promise<void>;
       onToast: (cb: (payload: { status: string; message: string }) => void) => () => void;
     };
@@ -50,6 +50,7 @@ export default function Settings(): JSX.Element {
   const [defaultMode, setDefaultMode] = useState<string>('correct');
   const [expandedModeId, setExpandedModeId] = useState<string | null>(null);
   const [newModeForm, setNewModeForm] = useState<NewModeForm | null>(null);
+  const [defaultModesMap, setDefaultModesMap] = useState<Record<string, ModeConfig>>({});
 
   useEffect(() => {
     window.api.getSettings().then((s: SettingsData) => {
@@ -59,9 +60,12 @@ export default function Settings(): JSX.Element {
       if (isKnown) { setModel(s.model); }
       else { setModel('__custom__'); setCustomModel(s.model); }
     });
-    window.api.getModes().then(({ modes: m, defaultMode: dm }) => {
+    window.api.getModes().then(({ modes: m, defaultMode: dm, defaultModes }) => {
       setModes(m);
       setDefaultMode(dm);
+      const map: Record<string, ModeConfig> = {};
+      for (const d of defaultModes) map[d.id] = d;
+      setDefaultModesMap(map);
     });
   }, []);
 
@@ -298,6 +302,16 @@ export default function Settings(): JSX.Element {
                 >
                   {expandedModeId === m.id ? 'DONE' : 'EDIT'}
                 </MiniButton>
+
+                {/* Reset to default (built-in only, shown when expanded) */}
+                {m.isBuiltIn && expandedModeId === m.id && defaultModesMap[m.id] && (
+                  <MiniButton
+                    onClick={() => handleUpdateMode(m.id, defaultModesMap[m.id])}
+                    title="Reset to default prompt"
+                  >
+                    RESET
+                  </MiniButton>
+                )}
 
                 {/* Delete (custom only) */}
                 {!m.isBuiltIn && (
