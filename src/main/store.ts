@@ -8,7 +8,7 @@ interface StoreSchema {
 const store = new Store<StoreSchema>({
   defaults: {
     hotkey: 'Option+Space',
-    model: 'openai/gpt-4o-mini',
+    model: 'google/gemini-2.5-flash-lite-preview',
   },
 });
 

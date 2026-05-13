@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react';
 
 const MODELS = [
-  { id: 'openai/gpt-4o-mini',          label: 'GPT-4o Mini (recommended)' },
-  { id: 'anthropic/claude-3-5-haiku',  label: 'Claude 3.5 Haiku' },
-  { id: 'google/gemini-flash-1.5',     label: 'Gemini Flash 1.5' },
-  { id: 'openai/gpt-4o',              label: 'GPT-4o' },
-  { id: '__custom__',                  label: 'Custom model ID…' },
+  { id: 'google/gemini-2.5-flash-lite-preview', label: 'Gemini 2.5 Flash Lite (default)' },
+  { id: 'openai/gpt-4o-mini',                   label: 'GPT-4o Mini' },
+  { id: '__custom__',                            label: 'Custom model ID…' },
 ];
 
 interface SettingsData { hotkey: string; model: string; hasApiKey: boolean }
@@ -13,7 +11,7 @@ interface SettingsData { hotkey: string; model: string; hasApiKey: boolean }
 export default function Settings(): JSX.Element {
   const [data, setData] = useState<SettingsData | null>(null);
   const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState('openai/gpt-4o-mini');
+  const [model, setModel] = useState('google/gemini-2.5-flash-lite-preview');
   const [customModel, setCustomModel] = useState('');
   const [hotkey, setHotkey] = useState('Option+Space');
   const [saved, setSaved] = useState(false);
@@ -40,28 +38,21 @@ export default function Settings(): JSX.Element {
 
   return (
     <div style={{
-      minHeight: '100vh',
+      height: '100vh',
       background: 'var(--bg)',
+      backgroundImage:
+        'linear-gradient(rgba(0,255,157,0.03) 1px, transparent 1px), ' +
+        'linear-gradient(90deg, rgba(0,255,157,0.03) 1px, transparent 1px)',
+      backgroundSize: '24px 24px',
       color: 'var(--fg)',
       fontFamily: 'var(--font)',
       padding: '20px 22px',
       display: 'flex',
       flexDirection: 'column',
       gap: '0',
-      position: 'relative',
-      overflow: 'hidden',
-    }}>
-
-      {/* Background grid */}
-      <div style={{
-        position: 'absolute',
-        inset: 0,
-        backgroundImage:
-          'linear-gradient(rgba(0,255,157,0.03) 1px, transparent 1px), ' +
-          'linear-gradient(90deg, rgba(0,255,157,0.03) 1px, transparent 1px)',
-        backgroundSize: '24px 24px',
-        pointerEvents: 'none',
-      }} />
+      boxSizing: 'border-box',
+      overflowY: 'auto',
+    } as React.CSSProperties}>
 
       {/* Header */}
       <div style={{ marginBottom: '18px' }}>
@@ -81,7 +72,7 @@ export default function Settings(): JSX.Element {
       </div>
 
       {/* Fields */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', flex: 1 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
 
         <Field label="API_KEY" hint="openrouter.ai">
           <TermInput

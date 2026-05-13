@@ -32,8 +32,10 @@ function createSettingsWindow(): void {
   settingsWindow = new BrowserWindow({
     width: 480,
     height: 400,
+    minWidth: 360,
+    minHeight: 300,
     title: 'Text Enhancer — Settings',
-    resizable: false,
+    resizable: true,
     show: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
