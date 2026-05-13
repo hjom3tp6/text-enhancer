@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
-type Mode = 'translate' | 'correct';
+interface ModeConfig {
+  id: string;
+  label: string;
+  placeholder: string;
+  enabled: boolean;
+}
 
 declare global {
   interface Window {
@@ -8,45 +13,49 @@ declare global {
       submitInput: (text: string, mode: string) => void;
       cancelInput: () => void;
       onInputReset: (cb: () => void) => () => void;
+      getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string }>;
     };
   }
 }
 
-const MODES: { id: Mode; label: string; key: string; placeholder: string }[] = [
-  {
-    id: 'translate',
-    label: 'TRANSLATE',
-    key: 'T',
-    placeholder: 'EN → 繁中  |  中文 → EN  |  mixed → EN',
-  },
-  {
-    id: 'correct',
-    label: 'CORRECT',
-    key: 'C',
-    placeholder: '繁中 → corrected 繁中  |  EN → corrected EN',
-  },
-];
-
 export default function InputBox(): JSX.Element {
   const [text, setText] = useState('');
-  const [mode, setMode] = useState<Mode>('correct');
+  const [availableModes, setAvailableModes] = useState<ModeConfig[]>([]);
+  const [mode, setMode] = useState<string>('correct');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => { textareaRef.current?.focus(); }, []);
+  function applyModes(modes: ModeConfig[], defaultMode: string): void {
+    const enabled = modes.filter(m => m.enabled);
+    setAvailableModes(enabled);
+    const active = enabled.some(m => m.id === defaultMode) ? defaultMode : enabled[0]?.id ?? '';
+    setMode(active);
+  }
+
+  useEffect(() => {
+    window.api.getModes().then(({ modes, defaultMode }) => {
+      applyModes(modes, defaultMode);
+    });
+    textareaRef.current?.focus();
+  }, []);
 
   useEffect(() => {
     return window.api.onInputReset(() => {
+      window.api.getModes().then(({ modes, defaultMode }) => {
+        applyModes(modes, defaultMode);
+      });
       setText('');
-      setMode('correct');
       setTimeout(() => textareaRef.current?.focus(), 0);
     });
   }, []);
 
-  function cycleMode() {
-    setMode(prev => prev === 'translate' ? 'correct' : 'translate');
+  function cycleMode(): void {
+    if (availableModes.length === 0) return;
+    const idx = availableModes.findIndex(m => m.id === mode);
+    const next = availableModes[(idx + 1) % availableModes.length];
+    setMode(next.id);
   }
 
-  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
     if (e.key === 'Tab') {
       e.preventDefault();
       cycleMode();
@@ -59,13 +68,14 @@ export default function InputBox(): JSX.Element {
     }
   }
 
-  function submit() {
+  function submit(): void {
     const trimmed = text.trim();
     if (!trimmed) return;
     window.api.submitInput(trimmed, mode);
   }
 
-  const placeholder = MODES.find(m => m.id === mode)?.placeholder ?? '';
+  const currentMode = availableModes.find(m => m.id === mode);
+  const placeholder = currentMode?.placeholder ?? '';
 
   return (
     <div style={{
@@ -87,7 +97,7 @@ export default function InputBox(): JSX.Element {
       } as React.CSSProperties}>
 
         {/* Mode buttons */}
-        {MODES.map(m => (
+        {availableModes.map(m => (
           <button
             key={m.id}
             onClick={() => { setMode(m.id); textareaRef.current?.focus(); }}
@@ -219,7 +229,7 @@ export default function InputBox(): JSX.Element {
             boxShadow: text.trim() ? 'var(--glow)' : 'none',
           }}
         >
-          &gt; {mode === 'translate' ? 'TRANSLATE' : 'CORRECT'} ↵
+          &gt; {currentMode?.label ?? mode.toUpperCase()} ↵
         </button>
       </div>
     </div>

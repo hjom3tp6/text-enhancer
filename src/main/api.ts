@@ -1,13 +1,10 @@
 import { classifyApiError, TimeoutError } from './errors';
-import { loadPrompt } from './config';
 import log from './logger';
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const API_TIMEOUT_MS = 30_000;
 
-export type Mode = 'translate' | 'correct';
-
-export async function enhanceText(text: string, apiKey: string, model: string, mode: Mode = 'translate'): Promise<string> {
+export async function enhanceText(text: string, apiKey: string, model: string, systemPrompt: string): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
 
@@ -24,7 +21,7 @@ export async function enhanceText(text: string, apiKey: string, model: string, m
       body: JSON.stringify({
         model,
         messages: [
-          { role: 'system', content: loadPrompt(mode) },
+          { role: 'system', content: systemPrompt },
           { role: 'user', content: text },
         ],
         max_tokens: 1024,

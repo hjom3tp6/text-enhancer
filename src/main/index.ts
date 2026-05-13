@@ -5,11 +5,11 @@ import { createTray } from './tray';
 import { registerHotkey, unregisterAll } from './hotkey';
 import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
-import { enhanceText, type Mode } from './api';
+import { enhanceText } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
-import store from './store';
+import store, { type ModeConfig } from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
-import { ensureConfigDir, CONFIG_DIR } from './config';
+import { ensureConfigDir, CONFIG_DIR, loadPrompt } from './config';
 import {
   NetworkError,
   AuthError,
@@ -31,10 +31,10 @@ function createSettingsWindow(): void {
   }
 
   settingsWindow = new BrowserWindow({
-    width: 480,
-    height: 400,
-    minWidth: 360,
-    minHeight: 300,
+    width: 520,
+    height: 580,
+    minWidth: 400,
+    minHeight: 450,
     title: 'Text Enhancer — Settings',
     resizable: true,
     show: false,
@@ -192,7 +192,7 @@ ipcMain.handle('input:cancel', () => {
   inputWindow?.hide();
 });
 
-ipcMain.handle('input:submit', async (_event, text: string, mode: string) => {
+ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
   inputWindow?.hide();
   // Give the input window time to fully close and release focus before we
   // try to re-activate the target app. Without this delay the ⌘V fires
@@ -204,10 +204,14 @@ ipcMain.handle('input:submit', async (_event, text: string, mode: string) => {
   const model = store.get('model');
   const originalClipboard = backupClipboard();
 
+  const modes = store.get('modes') as ModeConfig[];
+  const modeConfig = modes.find(m => m.id === modeId);
+  const systemPrompt = modeConfig?.prompt ?? loadPrompt(modeId);
+
   showToast('processing', 'Enhancing...');
 
   try {
-    const result = await enhanceText(text, apiKey, model, mode as Mode);
+    const result = await enhanceText(text, apiKey, model, systemPrompt);
     log.info('[flow] enhancement complete');
 
     await pasteText(result, originalClipboard, targetApp);
@@ -250,6 +254,20 @@ ipcMain.handle('settings:save', (_event, { apiKey, model, hotkey }: {
   // re-register hotkey if changed
   registerHotkey(hotkey, runEnhancement);
   log.info('[ipc] settings saved');
+});
+
+ipcMain.handle('modes:get', () => ({
+  modes: store.get('modes'),
+  defaultMode: store.get('defaultMode'),
+}));
+
+ipcMain.handle('modes:save', (_event, { modes, defaultMode }: {
+  modes: ModeConfig[];
+  defaultMode: string;
+}) => {
+  store.set('modes', modes);
+  store.set('defaultMode', defaultMode);
+  log.info('[ipc] modes saved');
 });
 
 ipcMain.handle('permissions:openSettings', () => {
