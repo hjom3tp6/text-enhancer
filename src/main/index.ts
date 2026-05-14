@@ -7,9 +7,9 @@ import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
 import { enhanceText } from './api';
 import { loadApiKey, saveApiKey } from './secrets';
-import store, { DEFAULT_MODES, storeCorruption, type ModeConfig } from './store';
+import store, { storeCorruption, migrateLegacyPrompts, type ModeConfig } from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
-import { ensureConfigDir, CONFIG_DIR, loadPrompt } from './config';
+import { ensureConfigDir, CONFIG_DIR, loadPrompt, savePrompt, deletePrompt, loadAllPrompts, DEFAULT_PROMPTS } from './config';
 import {
   NetworkError,
   AuthError,
@@ -204,9 +204,7 @@ ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
   const model = store.get('model');
   const originalClipboard = backupClipboard();
 
-  const modes = store.get('modes') as ModeConfig[];
-  const modeConfig = modes.find(m => m.id === modeId);
-  const systemPrompt = modeConfig?.prompt ?? loadPrompt(modeId);
+  const systemPrompt = loadPrompt(modeId);
 
   showToast('processing', 'Enhancing...');
 
@@ -256,18 +254,31 @@ ipcMain.handle('settings:save', (_event, { apiKey, model, hotkey }: {
   log.info('[ipc] settings saved');
 });
 
-ipcMain.handle('modes:get', () => ({
-  modes: store.get('modes'),
-  defaultMode: store.get('defaultMode'),
-  defaultModes: DEFAULT_MODES,
-}));
+ipcMain.handle('modes:get', () => {
+  const modes = store.get('modes') as ModeConfig[];
+  const prompts = loadAllPrompts(modes.map(m => m.id));
+  return {
+    modes,
+    defaultMode: store.get('defaultMode'),
+    prompts,
+    defaultPrompts: DEFAULT_PROMPTS,
+  };
+});
 
-ipcMain.handle('modes:save', (_event, { modes, defaultMode }: {
+ipcMain.handle('modes:save', (_event, payload: {
   modes: ModeConfig[];
   defaultMode: string;
+  prompts: Record<string, string>;
+  deletedModeIds?: string[];
 }) => {
-  store.set('modes', modes);
-  store.set('defaultMode', defaultMode);
+  store.set('modes', payload.modes);
+  store.set('defaultMode', payload.defaultMode);
+  for (const [id, content] of Object.entries(payload.prompts)) {
+    savePrompt(id, content);
+  }
+  for (const id of payload.deletedModeIds ?? []) {
+    deletePrompt(id);
+  }
   log.info('[ipc] modes saved');
 });
 
@@ -286,6 +297,7 @@ app.setActivationPolicy('accessory'); // Menu Bar only, no Dock icon
 app.whenReady().then(() => {
   log.info('[app] starting');
   ensureConfigDir();
+  migrateLegacyPrompts(savePrompt);
 
   if (storeCorruption.wasCorrupted) {
     const backupName = storeCorruption.backupPath

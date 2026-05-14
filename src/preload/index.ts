@@ -7,8 +7,12 @@ contextBridge.exposeInMainWorld('api', {
   openAccessibilitySettings: () => ipcRenderer.invoke('permissions:openSettings'),
   openConfigDir: () => ipcRenderer.invoke('config:openDir'),
   getModes: () => ipcRenderer.invoke('modes:get'),
-  saveModes: (data: { modes: unknown[]; defaultMode: string }) =>
-    ipcRenderer.invoke('modes:save', data),
+  saveModes: (data: {
+    modes: unknown[];
+    defaultMode: string;
+    prompts: Record<string, string>;
+    deletedModeIds?: string[];
+  }) => ipcRenderer.invoke('modes:save', data),
   onToast: (cb: (payload: { status: string; message: string }) => void) => {
     ipcRenderer.on('toast', (_event, payload) => cb(payload));
     return () => ipcRenderer.removeAllListeners('toast');

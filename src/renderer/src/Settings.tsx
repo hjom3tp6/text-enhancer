@@ -11,7 +11,6 @@ interface ModeConfig {
   id: string;
   label: string;
   placeholder: string;
-  prompt: string;
   enabled: boolean;
   isBuiltIn: boolean;
 }
@@ -31,8 +30,8 @@ declare global {
       saveSettings: (data: { apiKey?: string; model: string; hotkey: string }) => Promise<void>;
       openAccessibilitySettings: () => Promise<void>;
       openConfigDir: () => Promise<void>;
-      getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string; defaultModes: ModeConfig[] }>;
-      saveModes: (data: { modes: ModeConfig[]; defaultMode: string }) => Promise<void>;
+      getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string; prompts: Record<string, string>; defaultPrompts: Record<string, string> }>;
+      saveModes: (data: { modes: ModeConfig[]; defaultMode: string; prompts: Record<string, string>; deletedModeIds?: string[] }) => Promise<void>;
       onToast: (cb: (payload: { status: string; message: string }) => void) => () => void;
     };
   }
@@ -50,7 +49,9 @@ export default function Settings(): JSX.Element {
   const [defaultMode, setDefaultMode] = useState<string>('correct');
   const [expandedModeId, setExpandedModeId] = useState<string | null>(null);
   const [newModeForm, setNewModeForm] = useState<NewModeForm | null>(null);
-  const [defaultModesMap, setDefaultModesMap] = useState<Record<string, ModeConfig>>({});
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const [defaultPrompts, setDefaultPrompts] = useState<Record<string, string>>({});
+  const [deletedModeIds, setDeletedModeIds] = useState<string[]>([]);
 
   useEffect(() => {
     window.api.getSettings().then((s: SettingsData) => {
@@ -60,12 +61,11 @@ export default function Settings(): JSX.Element {
       if (isKnown) { setModel(s.model); }
       else { setModel('__custom__'); setCustomModel(s.model); }
     });
-    window.api.getModes().then(({ modes: m, defaultMode: dm, defaultModes }) => {
+    window.api.getModes().then(({ modes: m, defaultMode: dm, prompts: p, defaultPrompts: dp }) => {
       setModes(m);
       setDefaultMode(dm);
-      const map: Record<string, ModeConfig> = {};
-      for (const d of defaultModes) map[d.id] = d;
-      setDefaultModesMap(map);
+      setPrompts(p);
+      setDefaultPrompts(dp);
     });
   }, []);
 
@@ -73,11 +73,12 @@ export default function Settings(): JSX.Element {
     const finalModel = model === '__custom__' ? customModel.trim() : model;
     Promise.all([
       window.api.saveSettings({ apiKey: apiKey || undefined, model: finalModel, hotkey }),
-      window.api.saveModes({ modes, defaultMode }),
+      window.api.saveModes({ modes, defaultMode, prompts, deletedModeIds }),
     ]).then(() => {
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
       setApiKey('');
+      setDeletedModeIds([]);
       if (data) setData({ ...data, hasApiKey: true });
     });
   }
@@ -109,14 +110,16 @@ export default function Settings(): JSX.Element {
   }
 
   function handleDeleteMode(id: string): void {
-    setModes(prev => {
-      const next = prev.filter(m => m.id !== id);
-      if (id === defaultMode) {
-        const first = next.find(m => m.enabled);
-        if (first) setDefaultMode(first.id);
-      }
-      return next;
+    setModes(prev => prev.filter(m => m.id !== id));
+    setPrompts(prev => {
+      const { [id]: _drop, ...rest } = prev;
+      return rest;
     });
+    setDeletedModeIds(prev => prev.includes(id) ? prev : [...prev, id]);
+    if (id === defaultMode) {
+      const first = modes.find(m => m.id !== id && m.enabled);
+      if (first) setDefaultMode(first.id);
+    }
     if (expandedModeId === id) setExpandedModeId(null);
   }
 
@@ -129,11 +132,12 @@ export default function Settings(): JSX.Element {
       id,
       label: label.toUpperCase(),
       placeholder: newModeForm.placeholder.trim() || label,
-      prompt: newModeForm.prompt.trim(),
       enabled: true,
       isBuiltIn: false,
     };
     setModes(prev => [...prev, newMode]);
+    setPrompts(prev => ({ ...prev, [id]: newModeForm.prompt.trim() }));
+    setDeletedModeIds(prev => prev.filter(x => x !== id));
     setNewModeForm(null);
     setExpandedModeId(id);
   }
@@ -304,9 +308,9 @@ export default function Settings(): JSX.Element {
                 </MiniButton>
 
                 {/* Reset to default (built-in only, shown when expanded) */}
-                {m.isBuiltIn && expandedModeId === m.id && defaultModesMap[m.id] && (
+                {m.isBuiltIn && expandedModeId === m.id && defaultPrompts[m.id] !== undefined && (
                   <MiniButton
-                    onClick={() => handleUpdateMode(m.id, defaultModesMap[m.id])}
+                    onClick={() => setPrompts(prev => ({ ...prev, [m.id]: defaultPrompts[m.id] ?? '' }))}
                     title="Reset to default prompt"
                   >
                     RESET
@@ -351,8 +355,8 @@ export default function Settings(): JSX.Element {
                   </InlineField>
                   <InlineField label="PROMPT">
                     <textarea
-                      value={m.prompt}
-                      onChange={e => handleUpdateMode(m.id, { prompt: e.target.value })}
+                      value={prompts[m.id] ?? ''}
+                      onChange={e => setPrompts(prev => ({ ...prev, [m.id]: e.target.value }))}
                       rows={5}
                       style={{
                         width: '100%',

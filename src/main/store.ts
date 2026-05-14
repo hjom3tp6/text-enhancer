@@ -7,7 +7,6 @@ export interface ModeConfig {
   id: string;
   label: string;
   placeholder: string;
-  prompt: string;
   enabled: boolean;
   isBuiltIn: boolean;
 }
@@ -17,12 +16,6 @@ export const DEFAULT_MODES: ModeConfig[] = [
     id: 'translate',
     label: 'TRANSLATE',
     placeholder: 'EN → 繁中  |  中文 → EN  |  mixed → EN',
-    prompt: `You are a professional translator.
-- English text → translate to Traditional Chinese (繁體中文). Return ONLY the Chinese translation.
-- Chinese text → translate to natural, professional English. Return ONLY the English translation.
-- Mixed Chinese/English → translate entirely to English. Return ONLY the English translation.
-
-Return ONLY the final result. No explanations, no quotes, no markdown formatting.`,
     enabled: true,
     isBuiltIn: true,
   },
@@ -30,13 +23,6 @@ Return ONLY the final result. No explanations, no quotes, no markdown formatting
     id: 'correct',
     label: 'CORRECT',
     placeholder: '繁中 → corrected 繁中  |  EN → corrected EN',
-    prompt: `You are a proofreader.
-Correct all spelling mistakes, grammar errors, and punctuation.
-- Chinese input → return corrected Traditional Chinese (繁體中文). Do NOT translate to English.
-- English input → return corrected English. Do NOT translate to Chinese.
-Preserve the original tone and meaning.
-
-Return ONLY the corrected text. No explanations, no quotes, no markdown formatting.`,
     enabled: true,
     isBuiltIn: true,
   },
@@ -79,3 +65,20 @@ try {
 }
 
 export default store;
+
+export function migrateLegacyPrompts(
+  savePromptFn: (id: string, content: string) => void
+): void {
+  const modes = store.get('modes') as Array<ModeConfig & { prompt?: string }>;
+  let mutated = false;
+  const cleaned = modes.map(m => {
+    if (typeof m.prompt === 'string' && m.prompt.length > 0) {
+      savePromptFn(m.id, m.prompt);
+      mutated = true;
+      const { prompt: _drop, ...rest } = m;
+      return rest as ModeConfig;
+    }
+    return m;
+  });
+  if (mutated) store.set('modes', cleaned);
+}
