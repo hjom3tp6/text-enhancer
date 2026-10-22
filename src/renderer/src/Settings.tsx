@@ -7,6 +7,26 @@ const MODELS = [
   { id: '__custom__',                   label: 'Custom model ID…' },
 ];
 
+const CLAUDE_MODELS = [
+  { id: 'haiku',  label: 'Haiku (fastest)' },
+  { id: 'sonnet', label: 'Sonnet' },
+  { id: 'opus',   label: 'Opus' },
+];
+
+type Provider = 'openrouter' | 'claude';
+
+interface ClaudeStatus {
+  installed: boolean;
+  loggedIn: boolean;
+  authMethod?: string;
+  email?: string;
+  orgName?: string;
+  subscriptionType?: string;
+  error?: string;
+}
+
+interface ClaudeModelInfo { value: string; displayName: string; description: string }
+
 interface ModeConfig {
   id: string;
   label: string;
@@ -21,13 +41,17 @@ interface NewModeForm {
   prompt: string;
 }
 
-interface SettingsData { hotkey: string; model: string; hasApiKey: boolean }
+interface SettingsData { hotkey: string; provider: Provider; model: string; claudeModel: string; hasApiKey: boolean }
 
 declare global {
   interface Window {
     api: {
       getSettings: () => Promise<SettingsData>;
-      saveSettings: (data: { apiKey?: string; model: string; hotkey: string }) => Promise<void>;
+      saveSettings: (data: { apiKey?: string; provider: Provider; model: string; claudeModel: string; hotkey: string }) => Promise<void>;
+      getClaudeStatus: () => Promise<ClaudeStatus>;
+      claudeLogin: () => Promise<void>;
+      claudeLogout: () => Promise<void>;
+      getClaudeModels: () => Promise<ClaudeModelInfo[]>;
       openAccessibilitySettings: () => Promise<void>;
       openConfigDir: () => Promise<void>;
       getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string; prompts: Record<string, string>; defaultPrompts: Record<string, string> }>;
@@ -42,6 +66,13 @@ export default function Settings(): JSX.Element {
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('google/gemini-2.5-flash-lite');
   const [customModel, setCustomModel] = useState('');
+  const [provider, setProvider] = useState<Provider>('openrouter');
+  const [claudeModels, setClaudeModels] = useState(CLAUDE_MODELS);
+  const [claudeModel, setClaudeModel] = useState('haiku');
+  const [claudeCustomModel, setClaudeCustomModel] = useState('');
+  const [claudeStatus, setClaudeStatus] = useState<ClaudeStatus | null>(null);
+  const [claudeBusy, setClaudeBusy] = useState<'status' | 'login' | 'logout' | 'models' | null>(null);
+  const [claudeError, setClaudeError] = useState('');
   const [hotkey, setHotkey] = useState('Option+Space');
   const [saved, setSaved] = useState(false);
 
@@ -60,6 +91,9 @@ export default function Settings(): JSX.Element {
       const isKnown = MODELS.some(m => m.id === s.model && m.id !== '__custom__');
       if (isKnown) { setModel(s.model); }
       else { setModel('__custom__'); setCustomModel(s.model); }
+      setProvider(s.provider);
+      if (CLAUDE_MODELS.some(m => m.id === s.claudeModel)) { setClaudeModel(s.claudeModel); }
+      else { setClaudeModel('__custom__'); setClaudeCustomModel(s.claudeModel); }
     });
     window.api.getModes().then(({ modes: m, defaultMode: dm, prompts: p, defaultPrompts: dp }) => {
       setModes(m);
@@ -69,10 +103,47 @@ export default function Settings(): JSX.Element {
     });
   }, []);
 
+  useEffect(() => {
+    if (provider === 'claude' && claudeStatus === null) refreshClaudeStatus();
+  }, [provider]);
+
+  // Each CLI call spawns Claude Code, which can take a while — track one action at a time.
+  function runClaudeAction<T>(kind: NonNullable<typeof claudeBusy>, action: () => Promise<T>): Promise<T | undefined> {
+    setClaudeBusy(kind);
+    setClaudeError('');
+    return action()
+      .catch((err: Error) => { setClaudeError(err.message.replace(/^Error invoking remote method '[^']+': /, '')); return undefined; })
+      .finally(() => setClaudeBusy(null));
+  }
+
+  function refreshClaudeStatus(): void {
+    runClaudeAction('status', () => window.api.getClaudeStatus()).then(s => { if (s) setClaudeStatus(s); });
+  }
+
+  function handleClaudeLogin(): void {
+    runClaudeAction('login', () => window.api.claudeLogin()).then(refreshClaudeStatus);
+  }
+
+  function handleClaudeLogout(): void {
+    runClaudeAction('logout', () => window.api.claudeLogout()).then(refreshClaudeStatus);
+  }
+
+  function handleLoadClaudeModels(): void {
+    runClaudeAction('models', () => window.api.getClaudeModels()).then(list => {
+      if (!list || list.length === 0) return;
+      const loaded = list.map(m => ({ id: m.value, label: m.displayName }));
+      setClaudeModels(loaded);
+      const current = claudeModel === '__custom__' ? claudeCustomModel.trim() : claudeModel;
+      if (loaded.some(m => m.id === current)) { setClaudeModel(current); }
+      else { setClaudeModel('__custom__'); setClaudeCustomModel(current); }
+    });
+  }
+
   function handleSave(): void {
     const finalModel = model === '__custom__' ? customModel.trim() : model;
+    const finalClaudeModel = claudeModel === '__custom__' ? claudeCustomModel.trim() : claudeModel;
     Promise.all([
-      window.api.saveSettings({ apiKey: apiKey || undefined, model: finalModel, hotkey }),
+      window.api.saveSettings({ apiKey: apiKey || undefined, provider, model: finalModel, claudeModel: finalClaudeModel, hotkey }),
       window.api.saveModes({ modes, defaultMode, prompts, deletedModeIds }),
     ]).then(() => {
       setSaved(true);
@@ -180,31 +251,101 @@ export default function Settings(): JSX.Element {
       {/* Fields */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
 
-        <Field label="API_KEY" hint="openrouter.ai">
-          <TermInput
-            type="password"
-            placeholder={data?.hasApiKey ? '••••••••  (key saved)' : 'sk-or-v1-...'}
-            value={apiKey}
-            onChange={e => setApiKey(e.target.value)}
-          />
-        </Field>
-
-        <Field label="MODEL" hint="inference provider">
-          <TermSelect value={model} onChange={e => setModel(e.target.value)}>
-            {MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+        <Field label="PROVIDER" hint="where requests go">
+          <TermSelect value={provider} onChange={e => setProvider(e.target.value as Provider)}>
+            <option value="openrouter">OpenRouter (API key)</option>
+            <option value="claude">Claude subscription (Claude Code login)</option>
           </TermSelect>
         </Field>
 
-        {model === '__custom__' && (
-          <Field label="CUSTOM_MODEL_ID" hint="e.g. meta-llama/llama-3-8b-instruct">
+        {provider === 'openrouter' && (<>
+          <Field label="API_KEY" hint="openrouter.ai">
             <TermInput
-              type="text"
-              placeholder="provider/model-name"
-              value={customModel}
-              onChange={e => setCustomModel(e.target.value)}
+              type="password"
+              placeholder={data?.hasApiKey ? '••••••••  (key saved)' : 'sk-or-v1-...'}
+              value={apiKey}
+              onChange={e => setApiKey(e.target.value)}
             />
           </Field>
-        )}
+
+          <Field label="MODEL" hint="inference provider">
+            <TermSelect value={model} onChange={e => setModel(e.target.value)}>
+              {MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </TermSelect>
+          </Field>
+
+          {model === '__custom__' && (
+            <Field label="CUSTOM_MODEL_ID" hint="e.g. meta-llama/llama-3-8b-instruct">
+              <TermInput
+                type="text"
+                placeholder="provider/model-name"
+                value={customModel}
+                onChange={e => setCustomModel(e.target.value)}
+              />
+            </Field>
+          )}
+        </>)}
+
+        {provider === 'claude' && (<>
+          <Field label="CLAUDE_ACCOUNT" hint="via Claude Code CLI">
+            <div style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 10px',
+              background: 'var(--surface)',
+              border: '1px solid var(--border)',
+              borderRadius: '2px',
+              fontSize: '11px',
+              letterSpacing: '0.03em',
+            }}>
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <ClaudeStatusText status={claudeStatus} busy={claudeBusy} />
+              </span>
+              {claudeStatus?.installed && !claudeStatus.loggedIn && (
+                <MiniButton onClick={handleClaudeLogin} disabled={claudeBusy !== null} active title="Sign in with your Claude account in the browser">
+                  LOGIN
+                </MiniButton>
+              )}
+              {claudeStatus?.loggedIn && (
+                <MiniButton onClick={handleClaudeLogout} disabled={claudeBusy !== null} title="Sign out of Claude Code (also signs out the CLI in your terminal)">
+                  LOGOUT
+                </MiniButton>
+              )}
+              <MiniButton onClick={refreshClaudeStatus} disabled={claudeBusy !== null} title="Refresh status">
+                ↻
+              </MiniButton>
+            </div>
+            {claudeError && (
+              <div style={{ fontSize: '10px', color: 'rgba(255,80,80,0.8)', letterSpacing: '0.03em' }}>
+                ✕ {claudeError}
+              </div>
+            )}
+          </Field>
+
+          <Field label="MODEL" hint="uses your Claude plan's usage limits">
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <TermSelect value={claudeModel} onChange={e => setClaudeModel(e.target.value)}>
+                {claudeModels.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                <option value="__custom__">Custom model ID…</option>
+              </TermSelect>
+              <MiniButton onClick={handleLoadClaudeModels} disabled={claudeBusy !== null} title="Load the models available to your account">
+                {claudeBusy === 'models' ? '…' : 'LOAD'}
+              </MiniButton>
+            </div>
+          </Field>
+
+          {claudeModel === '__custom__' && (
+            <Field label="CUSTOM_MODEL_ID" hint="alias or full model ID">
+              <TermInput
+                type="text"
+                placeholder="e.g. claude-sonnet-5-5"
+                value={claudeCustomModel}
+                onChange={e => setClaudeCustomModel(e.target.value)}
+              />
+            </Field>
+          )}
+        </>)}
 
         <Field label="HOTKEY" hint="global shortcut">
           <TermInput
@@ -521,6 +662,19 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
       </div>
       {children}
     </div>
+  );
+}
+
+function ClaudeStatusText({ status, busy }: { status: ClaudeStatus | null; busy: string | null }) {
+  if (busy === 'login') return <span style={{ color: 'var(--fg-dim)' }}>waiting for browser sign-in…</span>;
+  if (busy === 'status' || busy === 'logout' || !status) return <span style={{ color: 'var(--fg-dim)' }}>checking…</span>;
+  if (!status.installed) return <span style={{ color: 'rgba(255,80,80,0.8)' }}>✕ Claude Code CLI not installed</span>;
+  if (!status.loggedIn) return <span style={{ color: 'var(--fg-dim)' }}>○ not logged in</span>;
+  const plan = status.subscriptionType ? ` · ${status.subscriptionType}` : '';
+  return (
+    <span style={{ color: 'var(--fg-bright)' }}>
+      <span style={{ color: 'var(--accent)' }}>●</span> {status.email ?? status.authMethod}{plan}
+    </span>
   );
 }
 

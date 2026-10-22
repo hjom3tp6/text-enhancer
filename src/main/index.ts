@@ -6,8 +6,9 @@ import { registerHotkey, unregisterAll } from './hotkey';
 import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
 import { enhanceText } from './api';
+import { enhanceViaClaude, getClaudeAuthStatus, claudeLogin, claudeLogout, listClaudeModels, resolveClaudePath } from './claude';
 import { loadApiKey, saveApiKey } from './secrets';
-import store, { storeCorruption, migrateLegacyPrompts, type ModeConfig } from './store';
+import store, { storeCorruption, migrateLegacyPrompts, type ModeConfig, type Provider } from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
 import { ensureConfigDir, CONFIG_DIR, loadPrompt, savePrompt, deletePrompt, loadAllPrompts, DEFAULT_PROMPTS } from './config';
 import {
@@ -15,6 +16,7 @@ import {
   AuthError,
   QuotaError,
   TimeoutError,
+  ClaudeCliMissingError,
 } from './errors';
 
 // ── Window management ─────────────────────────────────────────────────────
@@ -171,8 +173,14 @@ async function runEnhancement(): Promise<void> {
     return;
   }
 
-  const apiKey = loadApiKey();
-  if (!apiKey) {
+  if (store.get('provider') === 'claude') {
+    if (!resolveClaudePath()) {
+      log.warn('[flow] Claude Code CLI not found');
+      showToast('error', 'Claude Code CLI not found. Install it first.');
+      dismissToast(5000);
+      return;
+    }
+  } else if (!loadApiKey()) {
     log.warn('[flow] no API key configured');
     showToast('error', 'No API key. Open Settings to configure.');
     dismissToast(5000);
@@ -200,8 +208,7 @@ ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
   await new Promise(r => setTimeout(r, 200));
 
   const targetApp = pendingTargetApp;
-  const apiKey = loadApiKey();
-  const model = store.get('model');
+  const provider = store.get('provider');
   const originalClipboard = backupClipboard();
 
   const systemPrompt = loadPrompt(modeId);
@@ -209,7 +216,9 @@ ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
   showToast('processing', 'Enhancing...');
 
   try {
-    const result = await enhanceText(text, apiKey, model, systemPrompt);
+    const result = provider === 'claude'
+      ? await enhanceViaClaude(text, store.get('claudeModel'), systemPrompt)
+      : await enhanceText(text, loadApiKey(), store.get('model'), systemPrompt);
     log.info('[flow] enhancement complete');
 
     await pasteText(result, originalClipboard, targetApp);
@@ -219,8 +228,12 @@ ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
     restoreClipboard(originalClipboard);
     log.error('[flow] error:', err);
 
-    if (err instanceof AuthError) {
-      showToast('error', 'Invalid API key — check Settings');
+    if (err instanceof ClaudeCliMissingError) {
+      showToast('error', 'Claude Code CLI not found');
+    } else if (err instanceof AuthError) {
+      showToast('error', provider === 'claude'
+        ? 'Claude login required — check Settings'
+        : 'Invalid API key — check Settings');
     } else if (err instanceof QuotaError) {
       showToast('error', 'API quota exceeded');
     } else if (err instanceof TimeoutError) {
@@ -236,17 +249,23 @@ ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
 
 ipcMain.handle('settings:get', () => ({
   hotkey: store.get('hotkey'),
+  provider: store.get('provider'),
   model: store.get('model'),
+  claudeModel: store.get('claudeModel'),
   hasApiKey: !!loadApiKey(),
 }));
 
-ipcMain.handle('settings:save', (_event, { apiKey, model, hotkey }: {
+ipcMain.handle('settings:save', (_event, { apiKey, provider, model, claudeModel, hotkey }: {
   apiKey?: string;
+  provider: Provider;
   model: string;
+  claudeModel: string;
   hotkey: string;
 }) => {
   if (apiKey !== undefined) saveApiKey(apiKey);
+  store.set('provider', provider);
   store.set('model', model);
+  store.set('claudeModel', claudeModel);
   store.set('hotkey', hotkey);
 
   // re-register hotkey if changed
@@ -281,6 +300,11 @@ ipcMain.handle('modes:save', (_event, payload: {
   }
   log.info('[ipc] modes saved');
 });
+
+ipcMain.handle('claude:status', () => getClaudeAuthStatus());
+ipcMain.handle('claude:login', () => claudeLogin());
+ipcMain.handle('claude:logout', () => claudeLogout());
+ipcMain.handle('claude:models', () => listClaudeModels());
 
 ipcMain.handle('permissions:openSettings', () => {
   openAccessibilitySettings();

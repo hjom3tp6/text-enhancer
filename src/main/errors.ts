@@ -13,6 +13,9 @@ export class TimeoutError extends Error {
 export class NoSelectionError extends Error {
   constructor() { super('No text selected'); this.name = 'NoSelectionError'; }
 }
+export class ClaudeCliMissingError extends Error {
+  constructor() { super('Claude Code CLI not found'); this.name = 'ClaudeCliMissingError'; }
+}
 
 export function classifyApiError(status: number, body: string): Error {
   if (status === 401 || status === 403) return new AuthError(`Auth failed (${status}): ${body}`);

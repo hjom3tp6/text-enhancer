@@ -2,8 +2,12 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
-  saveSettings: (data: { apiKey?: string; model: string; hotkey: string }) =>
+  saveSettings: (data: { apiKey?: string; provider: string; model: string; claudeModel: string; hotkey: string }) =>
     ipcRenderer.invoke('settings:save', data),
+  getClaudeStatus: () => ipcRenderer.invoke('claude:status'),
+  claudeLogin: () => ipcRenderer.invoke('claude:login'),
+  claudeLogout: () => ipcRenderer.invoke('claude:logout'),
+  getClaudeModels: () => ipcRenderer.invoke('claude:models'),
   openAccessibilitySettings: () => ipcRenderer.invoke('permissions:openSettings'),
   openConfigDir: () => ipcRenderer.invoke('config:openDir'),
   getModes: () => ipcRenderer.invoke('modes:get'),

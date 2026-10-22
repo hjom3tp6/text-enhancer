@@ -28,9 +28,13 @@ export const DEFAULT_MODES: ModeConfig[] = [
   },
 ];
 
+export type Provider = 'openrouter' | 'claude';
+
 interface StoreSchema {
   hotkey: string;
+  provider: Provider;
   model: string;
+  claudeModel: string;
   modes: ModeConfig[];
   defaultMode: string;
 }
@@ -39,7 +43,9 @@ const STORE_OPTIONS = {
   cwd: join(homedir(), '.config', 'text-enhancer'),
   defaults: {
     hotkey: 'Option+Space',
+    provider: 'openrouter' as Provider,
     model: 'google/gemini-2.5-flash-lite',
+    claudeModel: 'haiku',
     modes: DEFAULT_MODES,
     defaultMode: 'correct',
   },
