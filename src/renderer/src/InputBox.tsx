@@ -12,6 +12,7 @@ declare global {
     api: {
       submitInput: (text: string, mode: string) => void;
       cancelInput: () => void;
+      setInputMode: (mode: string) => void;
       onInputReset: (cb: () => void) => () => void;
       getModes: () => Promise<{ modes: ModeConfig[]; defaultMode: string }>;
     };
@@ -28,7 +29,13 @@ export default function InputBox(): JSX.Element {
     const enabled = modes.filter(m => m.enabled);
     setAvailableModes(enabled);
     const active = enabled.some(m => m.id === defaultMode) ? defaultMode : enabled[0]?.id ?? '';
-    setMode(active);
+    selectMode(active);
+  }
+
+  // Tells main which mode is active so it can pre-warm the matching Claude process.
+  function selectMode(id: string): void {
+    setMode(id);
+    if (id) window.api.setInputMode(id);
   }
 
   useEffect(() => {
@@ -52,7 +59,7 @@ export default function InputBox(): JSX.Element {
     if (availableModes.length === 0) return;
     const idx = availableModes.findIndex(m => m.id === mode);
     const next = availableModes[(idx + 1) % availableModes.length];
-    setMode(next.id);
+    selectMode(next.id);
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>): void {
@@ -100,7 +107,7 @@ export default function InputBox(): JSX.Element {
         {availableModes.map(m => (
           <button
             key={m.id}
-            onClick={() => { setMode(m.id); textareaRef.current?.focus(); }}
+            onClick={() => { selectMode(m.id); textareaRef.current?.focus(); }}
             style={{
               fontFamily: 'var(--font)',
               fontSize: '11px',

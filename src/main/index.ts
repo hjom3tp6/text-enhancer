@@ -6,7 +6,7 @@ import { registerHotkey, unregisterAll } from './hotkey';
 import { pasteText, backupClipboard, restoreClipboard } from './clipboard';
 import { getFrontmostApp } from './keyboard';
 import { enhanceText } from './api';
-import { enhanceViaClaude, getClaudeAuthStatus, claudeLogin, claudeLogout, listClaudeModels, resolveClaudePath } from './claude';
+import { enhanceViaClaude, prewarmClaude, discardClaudeWarm, getClaudeAuthStatus, claudeLogin, claudeLogout, listClaudeModels, resolveClaudePath } from './claude';
 import { loadApiKey, saveApiKey } from './secrets';
 import store, { storeCorruption, migrateLegacyPrompts, type ModeConfig, type Provider } from './store';
 import { isAccessibilityGranted, openAccessibilitySettings } from './permissions';
@@ -198,27 +198,39 @@ async function runEnhancement(): Promise<void> {
 
 ipcMain.handle('input:cancel', () => {
   inputWindow?.hide();
+  discardClaudeWarm();
+});
+
+// The input window reports its mode when opened and on every change, so the
+// Claude process for that mode can start while the user is still typing.
+ipcMain.handle('input:mode', (_event, modeId: string) => {
+  if (store.get('provider') !== 'claude' || !inputWindow?.isVisible()) return;
+  prewarmClaude(store.get('claudeModel'), loadPrompt(modeId));
 });
 
 ipcMain.handle('input:submit', async (_event, text: string, modeId: string) => {
   inputWindow?.hide();
+
+  const targetApp = pendingTargetApp;
+  const provider = store.get('provider');
+  const originalClipboard = backupClipboard();
+  const systemPrompt = loadPrompt(modeId);
+
+  // Start the request right away; it runs while we wait for focus to settle.
+  const pending = provider === 'claude'
+    ? enhanceViaClaude(text, store.get('claudeModel'), systemPrompt)
+    : enhanceText(text, loadApiKey(), store.get('model'), systemPrompt);
+  pending.catch(() => {}); // handled below; avoids an unhandled rejection during the delay
+
   // Give the input window time to fully close and release focus before we
   // try to re-activate the target app. Without this delay the ⌘V fires
   // while the window is still visible and gets absorbed by Electron.
   await new Promise(r => setTimeout(r, 200));
 
-  const targetApp = pendingTargetApp;
-  const provider = store.get('provider');
-  const originalClipboard = backupClipboard();
-
-  const systemPrompt = loadPrompt(modeId);
-
   showToast('processing', 'Enhancing...');
 
   try {
-    const result = provider === 'claude'
-      ? await enhanceViaClaude(text, store.get('claudeModel'), systemPrompt)
-      : await enhanceText(text, loadApiKey(), store.get('model'), systemPrompt);
+    const result = await pending;
     log.info('[flow] enhancement complete');
 
     await pasteText(result, originalClipboard, targetApp);

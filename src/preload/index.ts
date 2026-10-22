@@ -26,5 +26,6 @@ contextBridge.exposeInMainWorld('api', {
     return () => ipcRenderer.removeAllListeners('input:reset');
   },
   submitInput: (text: string, mode: string) => ipcRenderer.invoke('input:submit', text, mode),
+  setInputMode: (mode: string) => ipcRenderer.invoke('input:mode', mode),
   cancelInput: () => ipcRenderer.invoke('input:cancel'),
 });

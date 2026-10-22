@@ -2,7 +2,7 @@ import { execFile, execFileSync, spawn } from 'child_process';
 import { existsSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
-import type { Options, SDKUserMessage, ModelInfo } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKUserMessage, ModelInfo, WarmQuery } from '@anthropic-ai/claude-agent-sdk';
 import { CONFIG_DIR } from './config';
 import { AuthError, NetworkError, QuotaError, TimeoutError, ClaudeCliMissingError } from './errors';
 import log from './logger';
@@ -159,43 +159,127 @@ function classifyAssistantError(error: string): Error {
   }
 }
 
-export async function enhanceViaClaude(text: string, model: string, systemPrompt: string): Promise<string> {
-  const { query } = await loadSdk();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CLAUDE_TIMEOUT_MS);
+function queryOptions(model: string, systemPrompt: string, abortController: AbortController): Options {
+  return {
+    ...baseOptions(abortController),
+    model,
+    systemPrompt,
+    maxTurns: 1,
+    thinking: { type: 'disabled' },
+  };
+}
 
+// ── Pre-warmed process ────────────────────────────────────────────────────
+// Spawning the CLI costs ~1s. The input window asks for a warm process as soon
+// as it opens (and again when the mode changes), so the spawn overlaps typing.
+
+interface Warm {
+  key: string;
+  controller: AbortController;
+  ready: Promise<WarmQuery>;
+}
+
+let warm: Warm | null = null;
+
+const warmKey = (model: string, systemPrompt: string) => JSON.stringify([model, systemPrompt]);
+
+export function prewarmClaude(model: string, systemPrompt: string): void {
+  const key = warmKey(model, systemPrompt);
+  if (warm?.key === key) return;
+  discardClaudeWarm();
+  if (!resolveClaudePath()) return;
+
+  const controller = new AbortController();
+  const ready = loadSdk().then(({ startup }) =>
+    startup({ options: queryOptions(model, systemPrompt, controller) }));
+  ready.catch(err => log.warn('[claude] prewarm failed:', err));
+  warm = { key, controller, ready };
+  log.debug(`[claude] prewarming ${model}`);
+}
+
+export function discardClaudeWarm(): void {
+  if (!warm) return;
+  const { ready } = warm;
+  warm = null;
+  ready.then(w => w.close(), () => {});
+}
+
+// Hands out the warm process if it was started with the same model and prompt.
+async function takeWarm(model: string, systemPrompt: string): Promise<{ wq: WarmQuery; controller: AbortController } | null> {
+  if (warm?.key !== warmKey(model, systemPrompt)) {
+    discardClaudeWarm();
+    return null;
+  }
+  const { ready, controller } = warm;
+  warm = null;
+  try {
+    return { wq: await ready, controller };
+  } catch {
+    return null; // fall back to a cold start
+  }
+}
+
+// ── Enhancement ───────────────────────────────────────────────────────────
+
+async function firstResult(q: Query, start: number, warmed: boolean): Promise<string> {
+  const it = q[Symbol.asyncIterator]();
+  let assistantError: string | undefined;
+  while (true) {
+    const { value: msg, done } = await it.next();
+    if (done) throw new Error('Claude returned no result');
+    if (msg.type === 'assistant' && msg.error) assistantError = msg.error;
+    if (msg.type !== 'result') continue;
+
+    // Don't wait for the CLI to shut down (~1s) — the result is all we need.
+    void it.return?.().catch(() => {});
+
+    log.debug(`[claude] result in ${Date.now() - start}ms (${warmed ? 'warm' : 'cold'}, api ${msg.duration_api_ms}ms)`);
+    if (assistantError) throw classifyAssistantError(assistantError);
+    if (msg.subtype !== 'success' || msg.is_error) {
+      const detail = msg.subtype === 'success' ? msg.result : msg.errors.join('; ');
+      throw new Error(`Claude ${msg.subtype}: ${detail}`);
+    }
+    return msg.result.trim();
+  }
+}
+
+export async function enhanceViaClaude(text: string, model: string, systemPrompt: string): Promise<string> {
   log.debug(`[claude] calling ${model}, text length: ${text.length}`);
   const start = Date.now();
 
-  try {
-    let assistantError: string | undefined;
-    for await (const msg of query({
-      prompt: text,
-      options: {
-        ...baseOptions(controller),
-        model,
-        systemPrompt,
-        maxTurns: 1,
-        thinking: { type: 'disabled' },
-      },
-    })) {
-      if (msg.type === 'assistant' && msg.error) assistantError = msg.error;
-      if (msg.type !== 'result') continue;
+  let controller = new AbortController();
+  let timeout: NodeJS.Timeout | undefined;
 
-      log.debug(`[claude] result in ${Date.now() - start}ms (spawn→request ${msg.subtype === 'success' ? msg.time_to_request_from_spawn_ms : '?'}ms, api ${msg.duration_api_ms}ms)`);
-      if (assistantError) throw classifyAssistantError(assistantError);
-      if (msg.subtype !== 'success' || msg.is_error) {
-        const detail = msg.subtype === 'success' ? msg.result : msg.errors.join('; ');
-        throw new Error(`Claude ${msg.subtype}: ${detail}`);
-      }
-      return msg.result.trim();
+  const cold = async () => {
+    const { query } = await loadSdk();
+    return firstResult(query({ prompt: text, options: queryOptions(model, systemPrompt, controller) }), start, false);
+  };
+
+  const run = async () => {
+    const warmed = await takeWarm(model, systemPrompt);
+    if (!warmed) return cold();
+    controller = warmed.controller;
+    try {
+      return await firstResult(warmed.wq.query(text), start, true);
+    } catch (err) {
+      if (err instanceof AuthError || err instanceof QuotaError || controller.signal.aborted) throw err;
+      // A parked process can die (e.g. after sleep); retry once from scratch.
+      log.warn('[claude] warm query failed, retrying cold:', err);
+      controller = new AbortController();
+      return cold();
     }
-    throw new Error('Claude returned no result');
-  } catch (err) {
-    if (controller.signal.aborted) {
-      throw new TimeoutError(`Claude request timed out after ${CLAUDE_TIMEOUT_MS}ms`);
-    }
-    throw err;
+  };
+
+  try {
+    return await Promise.race([
+      run(),
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => {
+          controller.abort();
+          reject(new TimeoutError(`Claude request timed out after ${CLAUDE_TIMEOUT_MS}ms`));
+        }, CLAUDE_TIMEOUT_MS);
+      }),
+    ]);
   } finally {
     clearTimeout(timeout);
   }
